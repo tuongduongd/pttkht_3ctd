@@ -1,0 +1,167 @@
+/* Bia Hơi POS — Custom Tokens, Accessibility & Thermal 80mm Print Styles */
+
+:root {
+    --color-navy: #1B365D;
+    --color-navy-dark: #122542;
+    --color-amber: #D97706;
+    --color-canvas: #F8FAFC;
+    --color-surface: #FFFFFF;
+    --color-line: #E2E8F0;
+}
+
+html {
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: rgba(27, 54, 93, 0.12);
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+.touch-target {
+    min-height: 44px;
+    min-width: 44px;
+}
+
+/* Visible focus rings for WCAG AA keyboard navigation */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+    outline: 2px solid #D97706;
+    outline-offset: 2px;
+}
+
+/* Contain scroll chaining inside modals and drawers */
+.dialog-scroll-contain {
+    overscroll-behavior: contain;
+}
+
+/* Explicit transitions without `transition: all` */
+.btn-transition {
+    transition-property: background-color, border-color, color, box-shadow, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.drawer-panel {
+    animation: slideInRight 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.modal-panel {
+    animation: fadeScaleIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast-item {
+    animation: toastEnter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideInRight {
+    from {
+        opacity: 0;
+        transform: translateX(24px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes fadeScaleIn {
+    from {
+        opacity: 0;
+        transform: scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes toastEnter {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .drawer-panel,
+    .modal-panel,
+    .toast-item,
+    .btn-transition {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+}
+
+/* Thermal 80mm Receipt & Shift Handover Print Styles */
+@media print {
+    @page {
+        margin: 4mm;
+    }
+
+    body {
+        background: #ffffff !important;
+        color: #000000 !important;
+    }
+
+    #app-shell,
+    #modal-root,
+    #drawer-root,
+    #toast-root {
+        display: none !important;
+    }
+
+    #print-area {
+        display: block !important;
+    }
+
+    .receipt-80mm {
+        width: 76mm;
+        max-width: 76mm;
+        margin: 0 auto;
+        font-family: 'Be Vietnam Pro', monospace, sans-serif;
+        font-size: 11px;
+        line-height: 1.4;
+        color: #000000;
+    }
+
+    .receipt-80mm table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    .receipt-80mm th,
+    .receipt-80mm td {
+        padding: 3px 0;
+        vertical-align: top;
+    }
+
+    .receipt-divider {
+        border-top: 1px dashed #000000;
+        margin: 6px 0;
+    }
+}

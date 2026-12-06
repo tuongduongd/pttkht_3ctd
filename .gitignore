@@ -1,0 +1,7 @@
+# Ảnh chụp báo cáo và file tạm không cần thiết để chạy chương trình
+report_screenshots/
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+Thumbs.db

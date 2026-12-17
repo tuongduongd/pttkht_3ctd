@@ -20,8 +20,22 @@ Nháy đúp chuột vào tệp `start_local.bat` ở thư mục gốc. Script t�
 | `0901000005` | Phạm Văn Bar | Quầy Bar (`QuayBar`) |
 | `0901000006` | Hoàng Văn Kho | Thủ kho |
 
+## Kiến trúc Clean Architecture (4 tầng)
+
+- `js/domain`: Thực thể, enums, máy trạng thái, sự kiện miền (`events.js`) và toàn bộ hàm quy tắc nghiệp vụ thuần (`rules.js`).
+- `js/infrastructure`: Lưu trữ 22 bảng + các bảng phụ trợ (`storageRepository.js`, `seedData.js`), hàng đợi ngoại tuyến chống trùng đơn (`IndexedDB` — `offlineQueue.js`), đồng bộ đa tab (`BroadcastChannel` — `syncChannel.js`), cổng mô phỏng VietQR & Webhook (`vietQrGateway.js`).
+- `js/application`: 5 service điều phối nghiệp vụ (`authAdminService.js`, `tableOrderService.js`, `kitchenService.js`, `billingShiftService.js`, `inventoryMenuService.js`).
+- `js/presentation`: Giao diện theo 5 vai trò (`PhucVu`, `BepPhaChe`, `ThuNgan`, `ThuKho`, `QuanLy`), mẫu in nhiệt 80mm, xuất CSV/JSON và bộ điều phối `app.js`.
+
+## Phạm vi nghiệp vụ đã cài đặt
+
+- Bao phủ đủ **11 Use Case (`UC-1`..`UC-11`)**, **12 Yêu cầu chức năng (`FR-1`..`FR-12`)**, **9 Yêu cầu phi chức năng (`NFR1`..`NFR9`)**, **32 Quy tắc nghiệp vụ (`BR-01`..`BR-32`)** và **17 tác nghiệp phục vụ (`NV01`..`NV17`)**.
+- Hỗ trợ thanh toán tách phần hỗn hợp Tiền mặt + VietQR động (hết hạn 5 phút), xuất hóa đơn điện tử, kiểm kho lệch > 3% chờ Quản lý duyệt, phân ca/nhận ca đầu giờ, hàng đợi offline tự đồng bộ và xuất báo cáo CSV/JSON.
+
 ## Kiểm thử quy tắc nghiệp vụ
 
 ```bash
 node tests/verify_business_rules.mjs
 ```
+
+Bộ kiểm thử gồm **13 nhóm test tự động** bao phủ `BR-01`..`BR-32`, `UC-1`..`UC-11`, hàng đợi Offline (`idempotencyKey`) và xuất báo cáo `NFR9`.

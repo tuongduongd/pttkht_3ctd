@@ -77,6 +77,7 @@ export const vietQrGateway = {
         const maThamChieu = `VQR-${maHoaDon}-${maGiaoDich}-${Date.now().toString().slice(-5)}`;
         const qrContent = `00020101021238570010A000000727012700069704220112${BANK_INFO.accountNo}0208QRIBFTTA5303704540${soTien}5802VN62200816${noiDungCk}`;
         const signature = simpleHash(`${maThamChieu}|${soTien}|${maHoaDon}|SECRET_HMAC`);
+        const now = Date.now();
 
         return {
             ...BANK_INFO,
@@ -86,8 +87,15 @@ export const vietQrGateway = {
             noi_dung_ck: noiDungCk,
             ma_tham_chieu_ngoai: maThamChieu,
             hmac_signature: signature,
+            created_at: new Date(now).toISOString(),
+            expires_at: new Date(now + 5 * 60 * 1000).toISOString(),
             qr_svg: renderQrSvg(`${qrContent}|${maThamChieu}`)
         };
+    },
+
+    isQrExpired(qrPayload, now = new Date()) {
+        if (!qrPayload || !qrPayload.expires_at) return false;
+        return new Date(qrPayload.expires_at).getTime() <= now.getTime();
     },
 
     signWebhookPayload(maThamChieu, soTien, maHoaDon) {

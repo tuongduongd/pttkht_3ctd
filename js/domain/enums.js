@@ -297,6 +297,120 @@ export const TRANG_THAI_KM = Object.freeze({
     HET_HAN: 'HetHan'
 });
 
+export const TRANG_THAI_KM_META = Object.freeze({
+    [TRANG_THAI_KM.KICH_HOAT]: {
+        label: 'Đang kích hoạt',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotClass: 'bg-emerald-500'
+    },
+    [TRANG_THAI_KM.TAM_NGUNG]: {
+        label: 'Tạm ngừng',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotClass: 'bg-amber-500'
+    },
+    [TRANG_THAI_KM.HET_HAN]: {
+        label: 'Đã kết thúc / Hết hạn',
+        badgeClass: 'bg-slate-100 text-slate-600 border-slate-300',
+        dotClass: 'bg-slate-400'
+    }
+});
+
+export const TRANG_THAI_NHAN_VIEN = Object.freeze({
+    DANG_LAM: 'DangLam',
+    TAM_NGHI: 'TamNghi',
+    DA_NGHI: 'DaNghi'
+});
+
+export const TRANG_THAI_NHAN_VIEN_META = Object.freeze({
+    [TRANG_THAI_NHAN_VIEN.DANG_LAM]: {
+        label: 'Đang làm',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotClass: 'bg-emerald-500'
+    },
+    [TRANG_THAI_NHAN_VIEN.TAM_NGHI]: {
+        label: 'Tạm nghỉ / Khóa',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotClass: 'bg-amber-500'
+    },
+    [TRANG_THAI_NHAN_VIEN.DA_NGHI]: {
+        label: 'Đã nghỉ việc',
+        badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+        dotClass: 'bg-rose-500'
+    }
+});
+
+export const TRANG_THAI_CANH_BAO_META = Object.freeze({
+    [TRANG_THAI_CANH_BAO.MOI]: {
+        label: 'Mới',
+        badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+        dotClass: 'bg-rose-500'
+    },
+    [TRANG_THAI_CANH_BAO.DA_XEM]: {
+        label: 'Đã xem',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotClass: 'bg-amber-500'
+    },
+    [TRANG_THAI_CANH_BAO.DA_XU_LY]: {
+        label: 'Đã xử lý',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotClass: 'bg-emerald-500'
+    }
+});
+
+export const CA_TRUC_TYPE = Object.freeze({
+    CA_SANG: 'CaSang',
+    CA_CHIEU: 'CaChieu',
+    CA_TOI: 'CaToi'
+});
+
+export const CA_TRUC_LABEL = Object.freeze({
+    [CA_TRUC_TYPE.CA_SANG]: 'Ca sáng (09:00–14:00)',
+    [CA_TRUC_TYPE.CA_CHIEU]: 'Ca chiều (14:00–18:00)',
+    [CA_TRUC_TYPE.CA_TOI]: 'Ca tối (18:00–23:00)'
+});
+
+export const KHU_VUC_PHAN_CONG_OPTIONS = Object.freeze([
+    'Trong nhà',
+    'Ngoài trời / Vỉa hè',
+    'Phòng VIP',
+    'Bep',
+    'QuayBar',
+    'Quầy Thu ngân',
+    'Kho tổng',
+    'Toàn nhà hàng'
+]);
+
+export const QUICK_ORDER_NOTES = Object.freeze([
+    'Ít bọt',
+    'Thêm đá',
+    'Không đá',
+    'Ít cay',
+    'Không hành',
+    'Chín kỹ',
+    'Ra trước'
+]);
+
+export const REMAKE_REASONS = Object.freeze([
+    'Sai ghi chú chế biến',
+    'Thiếu số lượng',
+    'Món nguội / Không đạt chất lượng',
+    'Bia không đủ lạnh'
+]);
+
+export const OUT_OF_STOCK_REASONS = Object.freeze([
+    'Hết bia hơi tươi trong bom',
+    'Hết nguyên liệu tươi sống',
+    'Sự cố thiết bị bếp/bar'
+]);
+
+export const SUPPORT_REQUEST_TYPES = Object.freeze([
+    'Thêm đá viên',
+    'Thêm cốc / bát đũa',
+    'Thêm khăn giấy / gia vị',
+    'Thu dọn bát đĩa bẩn',
+    'Hỗ trợ khác'
+]);
+
 export const ROUTE_PERMISSIONS = Object.freeze({
     'table-map': [VAI_TRO.PHUC_VU, VAI_TRO.THU_NGAN, VAI_TRO.QUAN_LY],
     order: [VAI_TRO.PHUC_VU, VAI_TRO.THU_NGAN, VAI_TRO.QUAN_LY],

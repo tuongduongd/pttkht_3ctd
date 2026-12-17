@@ -5,6 +5,7 @@
 import {
     VAT_RATE,
     STOCKTAKE_APPROVAL_THRESHOLD,
+    VAI_TRO,
     TRANG_THAI_MON,
     TRANG_THAI_DON,
     TRANG_THAI_TON,
@@ -332,4 +333,75 @@ export function computeShiftReconciliation(tienDauCa, transactions, tienCuoiCaTh
         chenh_lech,
         requiresManagerApproval
     };
+}
+
+/**
+ * BR-06: Kiểm tra quyền truy cập khu chế biến (Bep / QuayBar) theo vai trò và khu phân công.
+ */
+export function canAccessKitchenZone(vaiTro, staffZone, targetZone) {
+    if (vaiTro === VAI_TRO.QUAN_LY) return true;
+    if (vaiTro === VAI_TRO.BEP_PHA_CHE) {
+        return Boolean(staffZone) && staffZone === targetZone;
+    }
+    return false;
+}
+
+/**
+ * UC-6 Luồng phụ 5b: Tính tổng số tiền đã thu (ThanhCong) và số tiền còn lại của hóa đơn khi thanh toán tách phần.
+ */
+export function computeInvoicePaidSummary(thanhTienCuoi, transactions) {
+    const total = roundMoney(thanhTienCuoi);
+    const da_thu = roundMoney(
+        (transactions || [])
+            .filter((tx) => tx.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG)
+            .reduce((sum, tx) => sum + Number(tx.so_tien_thanh_toan || 0), 0)
+    );
+    const con_lai = Math.max(0, roundMoney(total - da_thu));
+    return {
+        da_thu,
+        con_lai,
+        is_fully_paid: con_lai <= 0 && total >= 0
+    };
+}
+
+/**
+ * BR-20: Kiểm tra nguyên liệu sắp hết hạn hoặc đã quá hạn.
+ */
+export function isIngredientExpiringSoon(
+    hanSuDung,
+    warnDays = 2,
+    todayIso = new Date().toISOString().slice(0, 10)
+) {
+    if (!hanSuDung) {
+        return { expired: false, expiringSoon: false, daysLeft: null };
+    }
+    const expDate = new Date(`${String(hanSuDung).slice(0, 10)}T00:00:00Z`);
+    const todayDate = new Date(`${String(todayIso).slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(expDate.getTime()) || Number.isNaN(todayDate.getTime())) {
+        return { expired: false, expiringSoon: false, daysLeft: null };
+    }
+    const daysLeft = Math.floor((expDate.getTime() - todayDate.getTime()) / 86400000);
+    return {
+        expired: daysLeft < 0,
+        expiringSoon: daysLeft >= 0 && daysLeft <= warnDays,
+        daysLeft
+    };
+}
+
+/**
+ * UC-11: Sinh chuỗi CSV có UTF-8 BOM để mở chuẩn tiếng Việt trong Excel.
+ */
+export function buildCsvString(headers, rows) {
+    const escapeCell = (cell) => {
+        const str = String(cell ?? '');
+        if (/[",\r\n]/.test(str)) {
+            return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+    };
+    const lines = [headers.map(escapeCell).join(',')];
+    for (const row of rows || []) {
+        lines.push((row || []).map(escapeCell).join(','));
+    }
+    return `\uFEFF${lines.join('\r\n')}`;
 }

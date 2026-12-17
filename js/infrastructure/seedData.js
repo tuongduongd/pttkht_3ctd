@@ -912,7 +912,60 @@ export function createSeedDatabase() {
                 da_doc: false
             }
         ],
-        processed_idempotency_keys: []
+        processed_idempotency_keys: [],
+        lich_phan_ca: [
+            {
+                ma_lich: 1,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 1,
+                khu_vuc_phan_cong: 'Toàn nhà hàng',
+                ghi_chu: 'Quản lý trực ca tối'
+            },
+            {
+                ma_lich: 2,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 2,
+                khu_vuc_phan_cong: 'Trong nhà',
+                ghi_chu: 'Phục vụ khu vực Trong nhà & hỗ trợ Ngoài trời'
+            },
+            {
+                ma_lich: 3,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 3,
+                khu_vuc_phan_cong: 'Quầy Thu ngân',
+                ghi_chu: 'Thu ngân chính ca tối'
+            },
+            {
+                ma_lich: 4,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 4,
+                khu_vuc_phan_cong: 'Bep',
+                ghi_chu: 'Bếp trưởng ca tối'
+            },
+            {
+                ma_lich: 5,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 5,
+                khu_vuc_phan_cong: 'QuayBar',
+                ghi_chu: 'Chiết rót bia hơi & đồ uống'
+            },
+            {
+                ma_lich: 6,
+                ngay_lam_viec: todayIso,
+                ca_truc: 'CaToi',
+                ma_nhan_vien: 6,
+                khu_vuc_phan_cong: 'Kho tổng',
+                ghi_chu: 'Thủ kho kiểm kê cuối ngày'
+            }
+        ],
+        hoa_don_dien_tu: [],
+        yeu_cau_ho_tro: [],
+        nhan_ca_log: []
     };
 
     // Đồng bộ chính xác tổng tiền hóa đơn 501 (160k + 165k + 110k + 20k = 455k, giữ số đẹp 486k đã thu từ tổng 450k + VAT 36k)

@@ -42,23 +42,34 @@ class StorageRepository {
         return JSON.parse(JSON.stringify(obj));
     }
 
+    _ensureAuxCollections(db) {
+        if (!Array.isArray(db.nhat_ky_kiem_toan)) db.nhat_ky_kiem_toan = [];
+        if (!Array.isArray(db.thong_bao)) db.thong_bao = [];
+        if (!Array.isArray(db.processed_idempotency_keys)) db.processed_idempotency_keys = [];
+        if (!Array.isArray(db.lich_phan_ca)) db.lich_phan_ca = [];
+        if (!Array.isArray(db.hoa_don_dien_tu)) db.hoa_don_dien_tu = [];
+        if (!Array.isArray(db.yeu_cau_ho_tro)) db.yeu_cau_ho_tro = [];
+        if (!Array.isArray(db.nhan_ca_log)) db.nhan_ca_log = [];
+        return db;
+    }
+
     load() {
         if (this._cachedDb) {
-            return this._clone(this._cachedDb);
+            return this._clone(this._ensureAuxCollections(this._cachedDb));
         }
         const raw = this._getRaw(DB_STORAGE_KEY);
         if (!raw) {
-            const seed = createSeedDatabase();
+            const seed = this._ensureAuxCollections(createSeedDatabase());
             this._cachedDb = seed;
             this._setRaw(DB_STORAGE_KEY, JSON.stringify(seed));
             return this._clone(seed);
         }
         try {
-            const parsed = JSON.parse(raw);
+            const parsed = this._ensureAuxCollections(JSON.parse(raw));
             this._cachedDb = parsed;
             return this._clone(parsed);
         } catch {
-            const seed = createSeedDatabase();
+            const seed = this._ensureAuxCollections(createSeedDatabase());
             this._cachedDb = seed;
             this._setRaw(DB_STORAGE_KEY, JSON.stringify(seed));
             return this._clone(seed);
@@ -117,6 +128,7 @@ class StorageRepository {
         if (!parsed || !Array.isArray(parsed.ban) || !Array.isArray(parsed.mon_an)) {
             throw new Error('File JSON không đúng cấu trúc dữ liệu Bia Hơi POS.');
         }
+        this._ensureAuxCollections(parsed);
         this.save(parsed, 'import_json', true);
         return parsed;
     }

@@ -2,12 +2,19 @@
  * Mục 3.7.1: Sơ đồ bàn 3 khu vực & Quản lý bàn (UC-3: Mở bàn, Đổi/Gộp/Tách/Xác nhận dọn).
  * Thiết kế Mobile-first 1 tay với vùng chạm >= 44x44px.
  */
-import { TRANG_THAI_BAN, TRANG_THAI_BAN_META } from '../../domain/enums.js';
+import { TRANG_THAI_BAN, TRANG_THAI_BAN_META, CA_TRUC_LABEL } from '../../domain/enums.js';
 import { formatVND, formatTimeHM } from '../../domain/rules.js';
 import { icons } from '../components/icons.js';
 import { escapeHtml, renderBadge, renderEmptyState } from '../components/uiPrimitives.js';
 
-export function renderTableMapView({ areas, tables, areaFilter = 'ALL', statusFilter = 'ALL' }) {
+export function renderTableMapView({
+    areas,
+    tables,
+    areaFilter = 'ALL',
+    statusFilter = 'ALL',
+    checkInContext = null,
+    isManager = false
+}) {
     const counts = {
         all: tables.length,
         Trong: tables.filter((t) => t.trang_thai === TRANG_THAI_BAN.TRONG).length,
@@ -24,6 +31,50 @@ export function renderTableMapView({ areas, tables, areaFilter = 'ALL', statusFi
 
     return `
     <div class="space-y-4">
+        <!-- NV01: Nhận ca & Khu vực phụ trách -->
+        ${
+            checkInContext
+                ? `<section class="rounded-2xl border ${checkInContext.checkedInToday ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-300 bg-amber-50/70'} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <span class="font-extrabold text-navy">Khu vực phụ trách: ${escapeHtml(checkInContext.assignedZone || 'Toàn nhà hàng')}</span>
+                            ${
+                                checkInContext.todaySchedules.length > 0
+                                    ? `<span class="rounded-md bg-white border border-line px-2 py-0.5 font-semibold text-slate-700">${escapeHtml(CA_TRUC_LABEL[checkInContext.todaySchedules[0].ca_truc] || checkInContext.todaySchedules[0].ca_truc)}</span>`
+                                    : ''
+                            }
+                            ${
+                                checkInContext.checkedInToday
+                                    ? `<span class="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">Đã nhận ca lúc ${escapeHtml(formatTimeHM(checkInContext.latestCheckIn?.thoi_gian_nhan_ca))}</span>`
+                                    : `<span class="rounded-full bg-amberbrand px-2 py-0.5 text-[11px] font-bold text-white">Chưa xác nhận nhận ca (NV01)</span>`
+                            }
+                        </div>
+                        ${
+                            checkInContext.latestHandover
+                                ? `<p class="text-[11px] text-slate-600 truncate">Bàn giao ca gần nhất (Ca #${checkInContext.latestHandover.ma_ca}): ${escapeHtml(checkInContext.latestHandover.noi_dung_ban_giao)}</p>`
+                                : ''
+                        }
+                    </div>
+                    <div class="flex items-center gap-2">
+                        ${
+                            !checkInContext.checkedInToday
+                                ? `<button type="button" data-action="staff-checkin" class="touch-target rounded-xl bg-navy px-3.5 py-2 text-xs font-extrabold text-white hover:bg-navy-dark cursor-pointer">
+                                    Xác nhận nhận ca
+                                </button>`
+                                : ''
+                        }
+                        ${
+                            isManager
+                                ? `<button type="button" data-action="goto-manager-tables" class="touch-target rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-navy hover:bg-slate-50 cursor-pointer">
+                                    Quản lý Khu &amp; Bàn
+                                </button>`
+                                : ''
+                        }
+                    </div>
+                </section>`
+                : ''
+        }
+
         <!-- Header & Summary Strip -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
@@ -125,6 +176,20 @@ export function renderTableMapView({ areas, tables, areaFilter = 'ALL', statusFi
                                                 table.readyCount > 0
                                                     ? `<div class="rounded-lg bg-teal-600 text-white px-2 py-1 text-[11px] font-bold text-center tabular-nums">
                                                         ${table.readyCount} món đã xong — Ra đồ ngay
+                                                    </div>`
+                                                    : ''
+                                            }
+                                            ${
+                                                table.longestWaitMinutes >= 15
+                                                    ? `<div class="rounded-lg bg-rose-100 text-rose-800 px-2 py-0.5 text-[10px] font-bold text-center tabular-nums">
+                                                        Món chờ ${table.longestWaitMinutes} phút — Cần nhắc bếp
+                                                    </div>`
+                                                    : ''
+                                            }
+                                            ${
+                                                table.supportRequests && table.supportRequests.length > 0
+                                                    ? `<div class="rounded-lg bg-amber-100 text-amber-900 px-2 py-0.5 text-[10px] font-bold text-center">
+                                                        ${table.supportRequests.length} yêu cầu hỗ trợ bàn
                                                     </div>`
                                                     : ''
                                             }`

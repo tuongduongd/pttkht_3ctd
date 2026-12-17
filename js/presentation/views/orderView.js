@@ -4,14 +4,21 @@
  * Hủy món duyệt Quản lý (BR-03, BR-05) và Hàng đợi Offline (IndexedDB).
  */
 import {
+    TRANG_THAI_BAN,
     TRANG_THAI_MON,
     TRANG_THAI_MON_META,
     TRANG_THAI_PHUC_VU,
-    KHU_CHE_BIEN_META
+    KHU_CHE_BIEN_META,
+    QUICK_ORDER_NOTES
 } from '../../domain/enums.js';
 import { formatVND, formatTimeHM, canCancelItemDirectly, requiresManagerApprovalToCancel } from '../../domain/rules.js';
 import { icons } from '../components/icons.js';
 import { escapeHtml, renderBadge, renderEmptyState } from '../components/uiPrimitives.js';
+
+function waitMinutes(isoStr) {
+    if (!isoStr) return 0;
+    return Math.max(0, Math.floor((Date.now() - new Date(isoStr).getTime()) / 60000));
+}
 
 export function renderOrderView({
     tableDetail,
@@ -51,9 +58,11 @@ export function renderOrderView({
         </div>`;
     }
 
-    const { ban, khuVuc, activeOrder, items, activeTotal } = tableDetail;
+    const { ban, khuVuc, activeOrder, items, cancelledItems = [], activeTotal, supportRequests = [], openInvoice } = tableDetail;
     const readyItems = items.filter((i) => i.trang_thai_mon === TRANG_THAI_MON.DA_XONG);
     const activeSentItems = items.filter((i) => i.trang_thai_mon !== TRANG_THAI_MON.DA_HUY);
+    const isAwaitingPayment = ban.trang_thai === TRANG_THAI_BAN.CHO_THANH_TOAN;
+    const isEmptyTable = ban.trang_thai === TRANG_THAI_BAN.TRONG && !activeOrder;
 
     const q = searchQuery.trim().toLowerCase();
     const filteredMenu = menuItems.filter((m) => {
@@ -93,11 +102,14 @@ export function renderOrderView({
                 </div>
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <button
                     type="button"
                     data-action="open-cart-drawer"
-                    class="touch-target inline-flex items-center gap-2 rounded-xl bg-navy px-3.5 py-2 text-xs font-bold text-white hover:bg-navy-dark cursor-pointer"
+                    ${isAwaitingPayment ? 'disabled' : ''}
+                    class="touch-target inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                        isAwaitingPayment ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-navy text-white hover:bg-navy-dark'
+                    }"
                 >
                     ${icons.cart('w-4 h-4')}
                     <span>Giỏ &amp; Đơn (<span class="tabular-nums">${cartQtyCount}</span>)</span>
@@ -105,6 +117,33 @@ export function renderOrderView({
                 ${
                     activeOrder
                         ? `<button
+                            type="button"
+                            data-action="open-support-modal"
+                            data-table-id="${ban.ma_ban}"
+                            class="touch-target inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                            ${icons.bellRing('w-4 h-4')}
+                            <span class="hidden sm:inline">Hỗ trợ bàn</span>
+                        </button>
+                        <button
+                            type="button"
+                            data-action="print-order-ticket"
+                            data-table-id="${ban.ma_ban}"
+                            class="touch-target inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                            ${icons.printer('w-4 h-4')}
+                            <span class="hidden md:inline">In phiếu</span>
+                        </button>
+                        <button
+                            type="button"
+                            data-action="request-bill-table"
+                            data-table-id="${ban.ma_ban}"
+                            class="touch-target inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                            ${icons.receipt('w-4 h-4')}
+                            <span class="hidden sm:inline">Yêu cầu thanh toán</span>
+                        </button>
+                        <button
                             type="button"
                             data-action="open-table-actions"
                             data-table-id="${ban.ma_ban}"
@@ -117,6 +156,63 @@ export function renderOrderView({
                 }
             </div>
         </div>
+
+        <!-- 1.3.1: Open Empty Table Directly (Trong -> CoKhach) -->
+        ${
+            isEmptyTable
+                ? `<section class="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-xs text-emerald-950">
+                        <strong class="font-extrabold">Đón khách &amp; mở bàn (1.3.1):</strong> Bạn có thể mở bàn đón khách trước khi khách chọn xong món, hoặc chọn món ở dưới để mở bàn tự động.
+                    </div>
+                    <form data-form="open-empty-table" data-table-id="${ban.ma_ban}" class="flex items-center gap-2">
+                        <label for="open-tbl-guests" class="text-xs font-bold text-emerald-900">Số khách:</label>
+                        <input id="open-tbl-guests" name="so_luong_khach" type="number" min="1" max="40" value="${ban.suc_chua}" class="h-9 w-16 rounded-lg border border-emerald-300 bg-white px-2 text-center text-xs font-extrabold tabular-nums" />
+                        <button type="submit" class="touch-target rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer">
+                            Mở bàn đón khách
+                        </button>
+                    </form>
+                </section>`
+                : ''
+        }
+
+        <!-- UC-4 3b: Awaiting Payment Lock Banner -->
+        ${
+            isAwaitingPayment
+                ? `<section role="alert" class="rounded-2xl border-2 border-blue-300 bg-blue-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-xs text-blue-950">
+                        <strong class="font-extrabold">Bàn đang ở trạng thái Chờ thanh toán (UC-4 3b):</strong> Không thể gửi thêm món mới khi đã lập hóa đơn tạm tính${openInvoice ? ` (#${openInvoice.ma_hoa_don})` : ''}.
+                    </div>
+                    ${
+                        openInvoice && openInvoice.trang_thai_hoa_don === 'TamTinh'
+                            ? `<button type="button" data-action="reopen-table-from-temp" data-invoice-id="${openInvoice.ma_hoa_don}" class="touch-target rounded-xl border border-blue-300 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100 cursor-pointer">
+                                Hủy tạm tính để gọi thêm
+                            </button>`
+                            : ''
+                    }
+                </section>`
+                : ''
+        }
+
+        <!-- NV08: Active Support Requests -->
+        ${
+            supportRequests.length > 0
+                ? `<section class="rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wide text-amber-900">Yêu cầu chăm sóc bàn đang xử lý (${supportRequests.length})</h2>
+                    <div class="flex flex-wrap gap-2">
+                        ${supportRequests
+                            .map(
+                                (req) => `
+                            <div class="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-white px-3 py-1.5 text-xs">
+                                <span class="font-bold text-slate-900">${escapeHtml(req.loai_yeu_cau)}</span>
+                                ${req.ghi_chu ? `<span class="text-slate-500">(${escapeHtml(req.ghi_chu)})</span>` : ''}
+                                <button type="button" data-action="resolve-support" data-id="${req.id}" class="rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer">Xong</button>
+                            </div>`
+                            )
+                            .join('')}
+                    </div>
+                </section>`
+                : ''
+        }
 
         <!-- Ready-to-serve Pickup Alert Banner -->
         ${
@@ -241,10 +337,10 @@ export function renderOrderView({
                                                 type="button"
                                                 data-action="cart-add"
                                                 data-mon-id="${item.ma_mon}"
-                                                ${outOfStock ? 'disabled' : ''}
+                                                ${outOfStock || isAwaitingPayment ? 'disabled' : ''}
                                                 aria-label="Thêm ${escapeHtml(item.ten_mon)}"
                                                 class="touch-target inline-flex items-center justify-center gap-1 rounded-xl px-3.5 text-xs font-bold btn-transition ${
-                                                    outOfStock
+                                                    outOfStock || isAwaitingPayment
                                                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                                                         : 'bg-amberbrand text-white hover:bg-amberbrand-hover cursor-pointer'
                                                 }"
@@ -274,6 +370,9 @@ export function renderOrderView({
                                 const meta = TRANG_THAI_MON_META[ct.trang_thai_mon];
                                 const canEditDirect = canCancelItemDirectly(ct.trang_thai_mon);
                                 const needsMgr = requiresManagerApprovalToCancel(ct.trang_thai_mon);
+                                const isPending = ct.trang_thai_mon === TRANG_THAI_MON.CHO_LAM || ct.trang_thai_mon === TRANG_THAI_MON.DANG_LAM;
+                                const isServed = ct.trang_thai_mon === TRANG_THAI_MON.DA_PHUC_VU;
+                                const mins = waitMinutes(ct.thoi_gian_dat);
                                 return `
                                 <div class="py-2.5 flex flex-wrap items-center justify-between gap-2">
                                     <div class="min-w-0 flex-1">
@@ -281,14 +380,29 @@ export function renderOrderView({
                                             <span class="text-sm font-bold text-slate-900 tabular-nums">${ct.so_luong}× ${escapeHtml(ct.mon_an?.ten_mon || 'Món')}</span>
                                             ${renderBadge(meta)}
                                             <span class="text-[11px] text-slate-400 tabular-nums">${escapeHtml(formatTimeHM(ct.thoi_gian_dat))}</span>
+                                            ${
+                                                isPending && mins >= 15
+                                                    ? `<span class="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums">Chờ ${mins}p</span>`
+                                                    : ''
+                                            }
+                                            ${
+                                                ct.da_nhac_bep && isPending
+                                                    ? '<span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Đã giục bếp</span>'
+                                                    : ''
+                                            }
                                         </div>
                                         ${ct.ghi_chu_che_bien ? `<p class="text-xs text-amber-800 mt-0.5">Ghi chú: ${escapeHtml(ct.ghi_chu_che_bien)}</p>` : ''}
                                     </div>
-                                    <div class="flex items-center gap-2">
-                                        <span class="text-xs font-bold text-slate-700 tabular-nums">${escapeHtml(formatVND(ct.so_luong * ct.don_gia_ap_dung))}</span>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-xs font-bold text-slate-700 tabular-nums mr-1">${escapeHtml(formatVND(ct.so_luong * ct.don_gia_ap_dung))}</span>
+                                        ${
+                                            isPending
+                                                ? `<button type="button" data-action="nudge-kitchen" data-detail-id="${ct.ma_chi_tiet}" class="touch-target rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer">Nhắc bếp</button>`
+                                                : ''
+                                        }
                                         ${
                                             canEditDirect
-                                                ? `<button type="button" data-action="edit-sent-qty" data-detail-id="${ct.ma_chi_tiet}" data-qty="${ct.so_luong}" class="touch-target rounded-lg border border-line px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Sửa SL</button>
+                                                ? `<button type="button" data-action="edit-sent-qty" data-detail-id="${ct.ma_chi_tiet}" data-qty="${ct.so_luong}" class="touch-target rounded-lg border border-line px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Sửa / Đổi</button>
                                                    <button type="button" data-action="cancel-sent-item" data-detail-id="${ct.ma_chi_tiet}" class="touch-target rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">Hủy</button>`
                                                 : needsMgr
                                                   ? `<button type="button" data-action="cancel-sent-item" data-detail-id="${ct.ma_chi_tiet}" class="touch-target inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">
@@ -297,9 +411,38 @@ export function renderOrderView({
                                                     </button>`
                                                   : ''
                                         }
+                                        ${
+                                            isServed && !isAwaitingPayment
+                                                ? `<button type="button" data-action="open-remake-modal" data-detail-id="${ct.ma_chi_tiet}" class="touch-target rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">Báo sự cố / Làm lại</button>`
+                                                : ''
+                                        }
                                     </div>
                                 </div>`;
                             })
+                            .join('')}
+                    </div>
+                </section>`
+                : ''
+        }
+
+        <!-- Cancelled Items History (FR-6, 1.3.5) -->
+        ${
+            cancelledItems.length > 0
+                ? `<section class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wide text-slate-600">Món đã hủy trong đơn (${cancelledItems.length} dòng)</h2>
+                    <div class="divide-y divide-slate-200/70">
+                        ${cancelledItems
+                            .map(
+                                (ct) => `
+                            <div class="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                                <div>
+                                    <span class="line-through font-semibold">${ct.so_luong}× ${escapeHtml(ct.mon_an?.ten_mon || 'Món')}</span>
+                                    <span class="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">Đã hủy</span>
+                                    <span class="ml-1.5">Lý do: ${escapeHtml(ct.ly_do_huy || '—')}</span>
+                                </div>
+                                ${ct.ten_nguoi_duyet_huy ? `<span class="text-[11px] font-semibold text-navy">QL duyệt: ${escapeHtml(ct.ten_nguoi_duyet_huy)}</span>` : ''}
+                            </div>`
+                            )
                             .join('')}
                     </div>
                 </section>`
@@ -380,7 +523,7 @@ export function renderCartDrawerBody({ tableDetail, cart, isOffline }) {
                             </button>
                         </div>
                     </div>
-                    <div>
+                    <div class="space-y-1.5">
                         <label class="sr-only" for="note-${c.ma_mon}">Ghi chú chế biến</label>
                         <input
                             id="note-${c.ma_mon}"
@@ -391,6 +534,11 @@ export function renderCartDrawerBody({ tableDetail, cart, isOffline }) {
                             placeholder="Ghi chú bếp/bar (vd: ít bọt, không hành)…"
                             class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 placeholder:text-slate-400"
                         />
+                        <div class="flex flex-wrap gap-1">
+                            ${QUICK_ORDER_NOTES.map(
+                                (note) => `<button type="button" data-action="cart-quick-note" data-mon-id="${c.ma_mon}" data-note="${escapeHtml(note)}" class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-amberbrand hover:text-amberbrand-dark cursor-pointer">+ ${escapeHtml(note)}</button>`
+                            ).join('')}
+                        </div>
                     </div>
                 </div>`
                 )

@@ -3,7 +3,7 @@
  * (Badge, KPI Card, EmptyState, Modal, Drawer, Toast, Print 80mm).
  */
 import { icons } from './icons.js';
-import { formatVND, formatDateTimeVN } from '../../domain/rules.js';
+import { formatVND, formatQty, formatDateTimeVN, formatDateVN, formatTimeHM } from '../../domain/rules.js';
 
 export function escapeHtml(str) {
     return String(str ?? '')
@@ -38,7 +38,7 @@ export function renderKpiCard({ title, value, subtitle = '', iconHtml = '', tone
         <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
                 <p class="text-xs font-medium text-slate-500">${escapeHtml(title)}</p>
-                <p class="mt-1 text-2xl font-bold tracking-tight text-slate-900 tabular-nums truncate">${escapeHtml(value)}</p>
+                <p class="mt-1 text-lg lg:text-xl xl:text-2xl font-bold tracking-tight text-slate-900 tabular-nums whitespace-nowrap">${escapeHtml(value)}</p>
                 ${subtitle ? `<p class="mt-1 text-xs text-slate-500">${escapeHtml(subtitle)}</p>` : ''}
             </div>
             ${iconHtml ? `<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${iconBg}">${iconHtml}</div>` : ''}
@@ -208,11 +208,12 @@ export function closeDrawer() {
     lastFocusedBeforeDrawer = null;
 }
 
-// Print Templates (80mm thermal invoice & Shift handover report)
+// Print Templates (80mm thermal invoice, order ticket, inventory receipt & shift handover report)
 export function printThermalInvoice(detail) {
     const printRoot = document.getElementById('print-area');
     if (!printRoot || !detail) return;
-    const { invoice, ban, staff, promo, lines, successTx } = detail;
+    const { invoice, order, ban, staff, waiter, promo, lines, successfulTxs = [], successTx, eInvoice } = detail;
+    const txsToShow = successfulTxs.length > 0 ? successfulTxs : successTx ? [successTx] : [];
 
     printRoot.innerHTML = `
         <div class="receipt-80mm">
@@ -227,25 +228,29 @@ export function printThermalInvoice(detail) {
             </div>
             <div style="margin-top:4px;">
                 <div>Số HĐ: <strong>#${invoice.ma_hoa_don}</strong> · Bàn: <strong>${escapeHtml(ban?.so_ban || '?')}</strong></div>
-                <div>Giờ lập: ${escapeHtml(formatDateTimeVN(invoice.thoi_gian_lap))}</div>
-                <div>Thu ngân: ${escapeHtml(staff?.ho_ten || 'Thu ngân')}</div>
+                <div>Giờ vào: ${escapeHtml(formatTimeHM(order?.thoi_gian_mo || invoice.thoi_gian_lap))} · Giờ ra: ${escapeHtml(formatDateTimeVN(order?.thoi_gian_dong || invoice.thoi_gian_lap))}</div>
+                <div>Thu ngân: ${escapeHtml(staff?.ho_ten || 'Thu ngân')} · NV phục vụ: ${escapeHtml(waiter?.ho_ten || 'Phục vụ')}</div>
             </div>
             <div class="receipt-divider"></div>
             <table>
                 <thead>
                     <tr style="border-bottom:1px solid #000;text-align:left;">
+                        <th style="width:18px;">STT</th>
                         <th>Món</th>
                         <th style="text-align:center;">SL</th>
+                        <th style="text-align:right;">Đ.Giá</th>
                         <th style="text-align:right;">T.Tiền</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${lines
                         .map(
-                            (l) => `
+                            (l, idx) => `
                         <tr>
+                            <td>${idx + 1}</td>
                             <td>${escapeHtml(l.mon_an?.ten_mon || 'Món')}</td>
                             <td style="text-align:center;">${l.so_luong}</td>
+                            <td style="text-align:right;">${escapeHtml(formatVND(l.don_gia_ap_dung))}</td>
                             <td style="text-align:right;">${escapeHtml(formatVND(l.so_luong * l.don_gia_ap_dung))}</td>
                         </tr>`
                         )
@@ -262,26 +267,163 @@ export function printThermalInvoice(detail) {
                 }
                 <tr><td>Thuế GTGT (8%):</td><td style="text-align:right;">${escapeHtml(formatVND(invoice.thue_gtgt))}</td></tr>
                 <tr style="font-size:13px;font-weight:800;">
-                    <td>THÀNH TIỀN:</td>
+                    <td>TỔNG THANH TOÁN:</td>
                     <td style="text-align:right;">${escapeHtml(formatVND(invoice.thanh_tien_cuoi))}</td>
                 </tr>
-                ${
-                    successTx
-                        ? `<tr><td>Phương thức:</td><td style="text-align:right;">${escapeHtml(successTx.phuong_thuc)}</td></tr>`
-                        : ''
-                }
-                ${
-                    successTx?.phuong_thuc === 'TienMat'
-                        ? `<tr><td>Khách đưa:</td><td style="text-align:right;">${escapeHtml(formatVND(successTx.tien_khach_dua))}</td></tr>
-                           <tr><td>Tiền thừa:</td><td style="text-align:right;">${escapeHtml(formatVND(successTx.tien_thua))}</td></tr>`
-                        : ''
-                }
+                ${txsToShow
+                    .map(
+                        (tx, idx) => `
+                    <tr>
+                        <td>${txsToShow.length > 1 ? `Đợt ${idx + 1} (${escapeHtml(tx.phuong_thuc)}):` : 'Hình thức:'}</td>
+                        <td style="text-align:right;">${escapeHtml(tx.phuong_thuc === 'TienMat' ? `Tiền mặt ${formatVND(tx.so_tien_thanh_toan)}` : `VietQR ${formatVND(tx.so_tien_thanh_toan)}`)}</td>
+                    </tr>
+                    ${
+                        tx.phuong_thuc === 'TienMat'
+                            ? `<tr><td>Khách đưa / Thừa:</td><td style="text-align:right;">${escapeHtml(formatVND(tx.tien_khach_dua))} / ${escapeHtml(formatVND(tx.tien_thua))}</td></tr>`
+                            : ''
+                    }`
+                    )
+                    .join('')}
             </table>
+            ${
+                eInvoice
+                    ? `<div class="receipt-divider"></div>
+                       <div style="font-size:10px;">
+                           <div><strong>HÓA ĐƠN ĐIỆN TỬ</strong> (${escapeHtml(eInvoice.ky_hieu)}-${escapeHtml(eInvoice.so_hoa_don_dt)})</div>
+                           <div>Đơn vị: ${escapeHtml(eInvoice.ten_don_vi)} ${eInvoice.ma_so_thue ? `· MST: ${escapeHtml(eInvoice.ma_so_thue)}` : ''}</div>
+                           <div>Mã CQT: ${escapeHtml(eInvoice.ma_co_quan_thue)}</div>
+                       </div>`
+                    : ''
+            }
             <div class="receipt-divider"></div>
             <div style="text-align:center;margin-top:6px;">Cảm ơn Quý khách — Hẹn gặp lại!</div>
         </div>
     `;
     window.print();
+}
+
+export function printOrderTicket(detail) {
+    const printRoot = document.getElementById('print-area');
+    if (!printRoot || !detail) return;
+    const { ban, khuVuc, activeOrder, waiterName, items } = detail;
+    const validLines = (items || []).filter((i) => i.trang_thai_mon !== 'DaHuy');
+
+    printRoot.innerHTML = `
+        <div class="receipt-80mm">
+            <div style="text-align:center;font-weight:800;font-size:13px;">PHIẾU GỌI MÓN (ORDER)</div>
+            <div style="text-align:center;font-size:10px;">Liên 1: Bếp / Quầy bar — Liên 2: Thu ngân</div>
+            <div class="receipt-divider"></div>
+            <div>Số phiếu: <strong>OD-${String(activeOrder?.ma_don || 0).padStart(5, '0')}</strong></div>
+            <div>Bàn số: <strong>${escapeHtml(ban?.so_ban || '?')}</strong> (${escapeHtml(khuVuc?.ten_khu_vuc || '')})</div>
+            <div>Giờ gọi: ${escapeHtml(formatDateTimeVN(activeOrder?.thoi_gian_mo || new Date().toISOString()))} · Số khách: ${activeOrder?.so_luong_khach || ban?.suc_chua || '?'}</div>
+            <div>NV phục vụ: ${escapeHtml(waiterName || 'Phục vụ')}</div>
+            <div class="receipt-divider"></div>
+            <table>
+                <thead>
+                    <tr style="border-bottom:1px solid #000;text-align:left;">
+                        <th>STT</th>
+                        <th>Tên món / đồ uống</th>
+                        <th style="text-align:center;">SL</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${validLines
+                        .map(
+                            (l, idx) => `
+                        <tr>
+                            <td>${idx + 1}</td>
+                            <td>${escapeHtml(l.mon_an?.ten_mon || 'Món')}</td>
+                            <td style="text-align:center;">${l.so_luong}</td>
+                            <td>${escapeHtml(l.ghi_chu_che_bien || '')}</td>
+                        </tr>`
+                        )
+                        .join('')}
+                </tbody>
+            </table>
+            <div class="receipt-divider"></div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;">
+                <span>Đã đọc lại cho khách: [ x ]</span>
+                <span>NV ký: ................</span>
+            </div>
+        </div>
+    `;
+    window.print();
+}
+
+export function printInventoryReceipt(type, receipt) {
+    const printRoot = document.getElementById('print-area');
+    if (!printRoot || !receipt) return;
+    const title =
+        type === 'import'
+            ? `PHIẾU NHẬP KHO #${receipt.ma_phieu_nhap}`
+            : type === 'export'
+              ? `PHIẾU XUẤT KHO #${receipt.ma_phieu_xuat}`
+              : `PHIẾU KIỂM KHO #${receipt.ma_phieu_kiem}`;
+
+    const rowsHtml =
+        type === 'import'
+            ? (receipt.chi_tiet || [])
+                  .map(
+                      (ct) => `<tr>
+                          <td>${escapeHtml(ct.ten_nguyen_lieu)}</td>
+                          <td style="text-align:right;">+${formatQty(ct.so_luong_nhap)} ${escapeHtml(ct.don_vi_nhap)} (${formatQty(ct.so_luong_quy_doi)})</td>
+                          <td style="text-align:right;">${escapeHtml(formatVND(ct.thanh_tien))}</td>
+                      </tr>`
+                  )
+                  .join('')
+            : type === 'export'
+              ? (receipt.chi_tiet || [])
+                    .map(
+                        (ct) => `<tr>
+                            <td>${escapeHtml(ct.ten_nguyen_lieu)}</td>
+                            <td style="text-align:right;">-${formatQty(ct.so_luong_xuat)} ${escapeHtml(ct.don_vi_tinh_chuan || '')}</td>
+                        </tr>`
+                    )
+                    .join('')
+              : (receipt.chi_tiet || [])
+                    .map(
+                        (ct) => `<tr>
+                            <td>${escapeHtml(ct.ten_nguyen_lieu)}</td>
+                            <td style="text-align:right;">${formatQty(ct.ton_so_sach)} → ${formatQty(ct.ton_thuc_te)} (${ct.deviation_percent || 0}%)</td>
+                        </tr>`
+                    )
+                    .join('');
+
+    printRoot.innerHTML = `
+        <div class="receipt-80mm">
+            <div style="text-align:center;font-weight:800;font-size:13px;">${escapeHtml(title)}</div>
+            <div style="text-align:center;">Nhà hàng Bia Hơi Hà Nội</div>
+            <div class="receipt-divider"></div>
+            <div>Ngày lập: ${escapeHtml(formatDateTimeVN(receipt.ngay_nhap || receipt.ngay_xuat || receipt.ngay_kiem_ke))}</div>
+            ${receipt.ten_ncc ? `<div>Nhà cung cấp: ${escapeHtml(receipt.ten_ncc)}</div>` : ''}
+            <div>Người lập: ${escapeHtml(receipt.ten_nhan_vien || receipt.ten_nhan_vien_lap || 'Thủ kho')}</div>
+            ${receipt.loai_xuat ? `<div>Loại xuất: ${escapeHtml(receipt.loai_xuat)}</div>` : ''}
+            ${receipt.trang_thai_phieu ? `<div>Trạng thái: ${escapeHtml(receipt.trang_thai_phieu)}</div>` : ''}
+            <div class="receipt-divider"></div>
+            <table>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+            ${receipt.tong_gia_tri_nhap !== undefined ? `<div class="receipt-divider"></div><div><strong>Tổng giá trị: ${escapeHtml(formatVND(receipt.tong_gia_tri_nhap))}</strong></div>` : ''}
+            ${receipt.ly_do_xuat || receipt.ghi_chu ? `<div style="margin-top:4px;">Ghi chú: ${escapeHtml(receipt.ly_do_xuat || receipt.ghi_chu)}</div>` : ''}
+            <div class="receipt-divider"></div>
+            <div style="text-align:center;">Ngày in: ${escapeHtml(formatDateVN(new Date().toISOString()))}</div>
+        </div>
+    `;
+    window.print();
+}
+
+export function triggerFileDownload(filename, content, mimeType = 'text/plain;charset=utf-8') {
+    if (typeof document === 'undefined') return;
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function printShiftReport(shiftData) {

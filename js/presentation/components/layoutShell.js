@@ -181,9 +181,14 @@ export function renderAppShell({
                         ${icons.wifiOff('w-4 h-4')}
                         <span>Chế độ Mạng yếu (Offline): Đơn gọi món sẽ được lưu vào hàng đợi IndexedDB kèm Idempotency Key (${offlineCount} đơn chờ).</span>
                     </div>
-                    <button type="button" data-action="toggle-offline-mode" class="rounded-md bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 cursor-pointer">
-                        Bật lại Online & Đồng bộ
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <button type="button" data-action="open-offline-queue-modal" class="rounded-md bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 cursor-pointer">
+                            Xem hàng đợi (${offlineCount})
+                        </button>
+                        <button type="button" data-action="toggle-offline-mode" class="rounded-md bg-white/20 px-2.5 py-1 text-xs font-semibold hover:bg-white/30 cursor-pointer">
+                            Bật lại Online &amp; Đồng bộ
+                        </button>
+                    </div>
                 </div>`
                 : ''
         }

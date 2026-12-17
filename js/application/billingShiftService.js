@@ -17,11 +17,13 @@ import {
     findUnfinishedOrderItems,
     calculateInvoiceTotals,
     computeShiftReconciliation,
+    computeInvoicePaidSummary,
     roundMoney
 } from '../domain/rules.js';
 import { DOMAIN_EVENTS, eventBus } from '../domain/events.js';
 import { storageRepository } from '../infrastructure/storageRepository.js';
 import { vietQrGateway } from '../infrastructure/vietQrGateway.js';
+import { authAdminService } from './authAdminService.js';
 
 function isOrderOpen(don) {
     return don.trang_thai !== TRANG_THAI_DON.DA_THANH_TOAN && don.trang_thai !== TRANG_THAI_DON.DA_HUY;
@@ -158,8 +160,15 @@ export const billingShiftService = {
             .map((h) => {
                 const order = db.don_goi_mon.find((d) => d.ma_don === h.ma_don);
                 const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
-                const tx = db.giao_dich.find((g) => g.ma_hoa_don === h.ma_hoa_don && g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG);
-                return { ...h, so_ban: ban?.so_ban || '?', giao_dich: tx || null };
+                const txs = db.giao_dich.filter((g) => g.ma_hoa_don === h.ma_hoa_don && g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG);
+                const eInvoice = (db.hoa_don_dien_tu || []).find((e) => e.ma_hoa_don === h.ma_hoa_don) || null;
+                return {
+                    ...h,
+                    so_ban: ban?.so_ban || '?',
+                    giao_dich: txs[0] || null,
+                    giao_dich_list: txs,
+                    eInvoice
+                };
             });
 
         const activePromos = db.khuyen_mai.filter((k) => k.trang_thai === TRANG_THAI_KM.KICH_HOAT);
@@ -175,6 +184,7 @@ export const billingShiftService = {
         const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
         const menuMap = new Map(db.mon_an.map((m) => [m.ma_mon, m]));
         const staff = db.nhan_vien.find((nv) => nv.ma_nhan_vien === invoice.ma_nhan_vien);
+        const waiter = order ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === order.ma_nhan_vien) : null;
         const promo = invoice.ma_khuyen_mai
             ? db.khuyen_mai.find((k) => k.ma_khuyen_mai === invoice.ma_khuyen_mai) || null
             : null;
@@ -188,11 +198,28 @@ export const billingShiftService = {
                 g.phuong_thuc === PHUONG_THUC_TT.VIETQR &&
                 g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.DANG_XU_LY
         ) || null;
-        const successTx = db.giao_dich.find(
+        const successfulTxs = db.giao_dich.filter(
             (g) => g.ma_hoa_don === invoice.ma_hoa_don && g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG
-        ) || null;
+        );
+        const successTx = successfulTxs[0] || null;
+        const paidSummary = computeInvoicePaidSummary(invoice.thanh_tien_cuoi, successfulTxs);
+        const eInvoice = (db.hoa_don_dien_tu || []).find((e) => e.ma_hoa_don === invoice.ma_hoa_don) || null;
 
-        return { invoice, order, ban, staff, promo, lines, pendingQrTx, successTx };
+        return {
+            invoice,
+            order,
+            ban,
+            staff,
+            waiter,
+            promo,
+            lines,
+            pendingQrTx,
+            successTx,
+            successfulTxs,
+            so_tien_da_thu: paidSummary.da_thu,
+            so_tien_con_lai: paidSummary.con_lai,
+            eInvoice
+        };
     },
 
     /**
@@ -262,11 +289,19 @@ export const billingShiftService = {
     },
 
     /**
-     * Điều chỉnh giảm số lượng đồ chưa khui/chưa dùng khi kiểm đồ trước khi chốt hóa đơn.
+     * Điều chỉnh giảm số lượng đồ chưa khui/chưa dùng hoặc điều chỉnh hóa đơn (có thể yêu cầu Quản lý duyệt).
      */
-    adjustUnopenedItemBeforeCheckout(maChiTiet, newQty, staffId) {
+    adjustUnopenedItemBeforeCheckout(maChiTiet, newQty, staffId, approval = null) {
         const qty = Number(newQty);
         if (qty < 0) throw new Error('Số lượng không hợp lệ.');
+
+        let manager = null;
+        if (approval && approval.requireManager) {
+            if (!String(approval.lyDo || '').trim()) {
+                throw new Error('Điều chỉnh hóa đơn cần ghi rõ lý do.');
+            }
+            manager = authAdminService.verifyManagerCredentials(approval.managerPhone, approval.managerPassword);
+        }
 
         return storageRepository.mutate((db) => {
             const ct = db.chi_tiet_don_goi_mon.find((x) => x.ma_chi_tiet === Number(maChiTiet));
@@ -280,14 +315,15 @@ export const billingShiftService = {
                     (h.chi_tiet_ids || []).includes(ct.ma_chi_tiet)
             );
             if (lockedInvoice) {
-                throw new Error('Hóa đơn đã khóa hoặc đang chờ VietQR, cấm chỉnh sửa (BR-14).');
+                throw new Error('Hóa đơn đã khóa hoặc đang chờ thanh toán, cấm chỉnh sửa (BR-14).');
             }
 
             const oldQty = ct.so_luong;
             const mon = db.mon_an.find((m) => m.ma_mon === ct.ma_mon);
             if (qty === 0) {
                 ct.trang_thai_mon = TRANG_THAI_MON.DA_HUY;
-                ct.ly_do_huy = 'Thu ngân kiểm đồ trả lại đồ chưa dùng';
+                ct.ly_do_huy = approval?.lyDo || 'Thu ngân kiểm đồ trả lại đồ chưa dùng';
+                if (manager) ct.ma_nguoi_duyet_huy = manager.ma_nhan_vien;
             } else {
                 ct.so_luong = qty;
             }
@@ -295,10 +331,10 @@ export const billingShiftService = {
             const staff = db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(staffId));
             appendAudit(
                 db,
-                staff,
-                'KIEM_DO_TRUOC_CHOT',
+                manager || staff,
+                manager ? 'DIEU_CHINH_HOA_DON' : 'KIEM_DO_TRUOC_CHOT',
                 mon?.ten_mon || `Món #${ct.ma_mon}`,
-                `Điều chỉnh số lượng kiểm đồ từ ${oldQty} thành ${qty}.`
+                `Điều chỉnh số lượng từ ${oldQty} thành ${qty}${approval?.lyDo ? `. Lý do: ${approval.lyDo}` : '.'}`
             );
 
             const tempInvoice = db.hoa_don.find(
@@ -309,6 +345,49 @@ export const billingShiftService = {
             }
             return ct;
         }, 'adjust_unopened_item');
+    },
+
+    /**
+     * 1.2.4 & 1.3.7: Hủy hóa đơn tạm tính để mở lại bàn cho khách gọi thêm hoặc điều chỉnh.
+     */
+    cancelTempInvoice(maHoaDon, { lyDo = '', managerPhone = null, managerPassword = null, actorId = null } = {}) {
+        let manager = null;
+        if (managerPhone || managerPassword) {
+            manager = authAdminService.verifyManagerCredentials(managerPhone, managerPassword);
+        }
+
+        return storageRepository.mutate((db) => {
+            const invoice = db.hoa_don.find((h) => h.ma_hoa_don === Number(maHoaDon));
+            if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
+            if (invoice.trang_thai_hoa_don === TRANG_THAI_HOA_DON.DA_THANH_TOAN) {
+                throw new Error('Hóa đơn đã thanh toán bị khóa bất biến (BR-14).');
+            }
+            const hasPaidOrPendingTx = db.giao_dich.some(
+                (g) =>
+                    g.ma_hoa_don === invoice.ma_hoa_don &&
+                    (g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG ||
+                        g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.DANG_XU_LY)
+            );
+            if (hasPaidOrPendingTx) {
+                throw new Error('Hóa đơn đã phát sinh giao dịch thu tiền hoặc QR đang xử lý, không thể hủy tạm tính.');
+            }
+
+            invoice.trang_thai_hoa_don = TRANG_THAI_HOA_DON.DA_HUY;
+            const order = db.don_goi_mon.find((d) => d.ma_don === invoice.ma_don);
+            const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
+            if (ban) {
+                ban.trang_thai = TRANG_THAI_BAN.CO_KHACH;
+            }
+            const actor = manager || (actorId ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(actorId)) : null);
+            appendAudit(
+                db,
+                actor,
+                'HUY_HOA_DON_TAM_TINH',
+                `Hóa đơn #${invoice.ma_hoa_don} (Bàn ${ban?.so_ban || '?'})`,
+                lyDo ? `Mở lại đơn. Lý do: ${lyDo}` : 'Hủy hóa đơn tạm tính để mở lại gọi thêm / điều chỉnh.'
+            );
+            return { invoice, ban };
+        }, 'cancel_temp_invoice');
     },
 
     /**
@@ -347,9 +426,9 @@ export const billingShiftService = {
     },
 
     /**
-     * UC-6 + BR-13, BR-14, BR-15: Thanh toán tiền mặt.
+     * UC-6 + BR-13, BR-14, BR-15 + UC-6 5b: Thanh toán tiền mặt (hỗ trợ thu toàn bộ hoặc tách phần).
      */
-    payCash({ maHoaDon, tienKhachDua, staffId }) {
+    payCash({ maHoaDon, tienKhachDua, soTienThu = null, staffId }) {
         const res = storageRepository.mutate((db) => {
             const invoice = db.hoa_don.find((h) => h.ma_hoa_don === Number(maHoaDon));
             if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
@@ -363,20 +442,40 @@ export const billingShiftService = {
             }
 
             recomputeInvoiceInDb(db, invoice);
-            const paidAmount = roundMoney(tienKhachDua);
-            if (paidAmount < invoice.thanh_tien_cuoi) {
+            const existingTxs = db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don);
+            const paidSummary = computeInvoicePaidSummary(invoice.thanh_tien_cuoi, existingTxs);
+            const remaining = paidSummary.con_lai;
+            if (remaining <= 0) {
+                throw new Error('Hóa đơn đã thu đủ tiền.');
+            }
+
+            const targetPay =
+                soTienThu !== null && soTienThu !== undefined && soTienThu !== ''
+                    ? roundMoney(soTienThu)
+                    : remaining;
+            if (!(targetPay > 0)) {
+                throw new Error('Số tiền thu phải lớn hơn 0.');
+            }
+            if (targetPay > remaining) {
                 throw new Error(
-                    `Tiền khách đưa (${paidAmount.toLocaleString('vi-VN')}đ) nhỏ hơn số phải thu (${invoice.thanh_tien_cuoi.toLocaleString('vi-VN')}đ).`
+                    `Số tiền thu (${targetPay.toLocaleString('vi-VN')}đ) vượt quá số còn lại (${remaining.toLocaleString('vi-VN')}đ).`
                 );
             }
 
-            const tienThua = roundMoney(paidAmount - invoice.thanh_tien_cuoi);
+            const paidAmount = roundMoney(tienKhachDua);
+            if (paidAmount < targetPay) {
+                throw new Error(
+                    `Tiền khách đưa (${paidAmount.toLocaleString('vi-VN')}đ) nhỏ hơn số phải thu đợt này (${targetPay.toLocaleString('vi-VN')}đ).`
+                );
+            }
+
+            const tienThua = roundMoney(paidAmount - targetPay);
             const tx = {
                 ma_giao_dich: storageRepository.nextId(db.giao_dich, 'ma_giao_dich'),
                 ma_hoa_don: invoice.ma_hoa_don,
                 ma_ca: activeShift.ma_ca,
                 phuong_thuc: PHUONG_THUC_TT.TIEN_MAT,
-                so_tien_thanh_toan: invoice.thanh_tien_cuoi,
+                so_tien_thanh_toan: targetPay,
                 tien_khach_dua: paidAmount,
                 tien_thua: tienThua,
                 ma_tham_chieu_ngoai: null,
@@ -387,7 +486,16 @@ export const billingShiftService = {
 
             const order = db.don_goi_mon.find((d) => d.ma_don === invoice.ma_don);
             const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
-            finalizeInvoicePaid(db, invoice, ban);
+            const afterSummary = computeInvoicePaidSummary(
+                invoice.thanh_tien_cuoi,
+                db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don)
+            );
+            if (afterSummary.is_fully_paid) {
+                finalizeInvoicePaid(db, invoice, ban);
+            } else {
+                invoice.trang_thai_hoa_don = TRANG_THAI_HOA_DON.CHO_THANH_TOAN;
+                if (ban) ban.trang_thai = TRANG_THAI_BAN.CHO_THANH_TOAN;
+            }
 
             // Cập nhật tổng hợp ca làm việc
             const shiftTxs = db.giao_dich.filter((g) => g.ma_ca === activeShift.ma_ca);
@@ -402,20 +510,22 @@ export const billingShiftService = {
                 staff,
                 'THANH_TOAN_TIEN_MAT',
                 `Hóa đơn #${invoice.ma_hoa_don} (Bàn ${ban?.so_ban || '?'})`,
-                `Thu tiền mặt ${invoice.thanh_tien_cuoi.toLocaleString('vi-VN')}đ (Khách đưa ${paidAmount.toLocaleString('vi-VN')}đ, thừa ${tienThua.toLocaleString('vi-VN')}đ).`
+                `Thu tiền mặt ${targetPay.toLocaleString('vi-VN')}đ (Khách đưa ${paidAmount.toLocaleString('vi-VN')}đ, thừa ${tienThua.toLocaleString('vi-VN')}đ${afterSummary.con_lai > 0 ? `, còn lại ${afterSummary.con_lai.toLocaleString('vi-VN')}đ` : ''}).`
             );
 
-            return { invoice, tx, ban };
+            return { invoice, tx, ban, remaining: afterSummary.con_lai, isFullyPaid: afterSummary.is_fully_paid };
         }, 'pay_cash');
 
-        eventBus.emit(DOMAIN_EVENTS.THANH_TOAN_COMPLETED, res);
+        if (res.isFullyPaid) {
+            eventBus.emit(DOMAIN_EVENTS.THANH_TOAN_COMPLETED, res);
+        }
         return res;
     },
 
     /**
-     * UC-6: Khởi tạo giao dịch VietQR động.
+     * UC-6: Khởi tạo giao dịch VietQR động (hỗ trợ thu toàn bộ hoặc tách phần).
      */
-    initiateVietQrPayment(maHoaDon) {
+    initiateVietQrPayment(maHoaDon, soTienThu = null) {
         return storageRepository.mutate((db) => {
             const invoice = db.hoa_don.find((h) => h.ma_hoa_don === Number(maHoaDon));
             if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
@@ -428,10 +538,23 @@ export const billingShiftService = {
             }
 
             recomputeInvoiceInDb(db, invoice);
+            const existingTxs = db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don);
+            const paidSummary = computeInvoicePaidSummary(invoice.thanh_tien_cuoi, existingTxs);
+            const remaining = paidSummary.con_lai;
+            if (remaining <= 0) throw new Error('Hóa đơn đã được thu đủ tiền.');
+
+            const targetPay =
+                soTienThu !== null && soTienThu !== undefined && soTienThu !== ''
+                    ? roundMoney(soTienThu)
+                    : remaining;
+            if (!(targetPay > 0) || targetPay > remaining) {
+                throw new Error('Số tiền tạo mã VietQR phải lớn hơn 0 và không vượt quá số còn lại.');
+            }
+
             const order = db.don_goi_mon.find((d) => d.ma_don === invoice.ma_don);
             const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
 
-            // Hủy các giao dịch VietQR DangXuLy cũ nếu tái tạo QR
+            // Tái sử dụng hoặc tạo mới giao dịch VietQR DangXuLy
             let pendingTx = db.giao_dich.find(
                 (g) =>
                     g.ma_hoa_don === invoice.ma_hoa_don &&
@@ -444,7 +567,7 @@ export const billingShiftService = {
                 const qr = vietQrGateway.createQrPayment({
                     maHoaDon: invoice.ma_hoa_don,
                     maGiaoDich: newId,
-                    soTien: invoice.thanh_tien_cuoi,
+                    soTien: targetPay,
                     soBan: ban?.so_ban || ''
                 });
                 pendingTx = {
@@ -452,7 +575,7 @@ export const billingShiftService = {
                     ma_hoa_don: invoice.ma_hoa_don,
                     ma_ca: activeShift.ma_ca,
                     phuong_thuc: PHUONG_THUC_TT.VIETQR,
-                    so_tien_thanh_toan: invoice.thanh_tien_cuoi,
+                    so_tien_thanh_toan: targetPay,
                     tien_khach_dua: null,
                     tien_thua: 0,
                     ma_tham_chieu_ngoai: qr.ma_tham_chieu_ngoai,
@@ -462,11 +585,11 @@ export const billingShiftService = {
                 };
                 db.giao_dich.push(pendingTx);
             } else {
-                pendingTx.so_tien_thanh_toan = invoice.thanh_tien_cuoi;
+                pendingTx.so_tien_thanh_toan = targetPay;
                 pendingTx.qr_payload = vietQrGateway.createQrPayment({
                     maHoaDon: invoice.ma_hoa_don,
                     maGiaoDich: pendingTx.ma_giao_dich,
-                    soTien: invoice.thanh_tien_cuoi,
+                    soTien: targetPay,
                     soBan: ban?.so_ban || ''
                 });
                 pendingTx.ma_tham_chieu_ngoai = pendingTx.qr_payload.ma_tham_chieu_ngoai;
@@ -510,7 +633,9 @@ export const billingShiftService = {
 
             if (!success) {
                 tx.trang_thai_giao_dich = TRANG_THAI_GIAO_DICH.THAT_BAI;
-                if (invoice && invoice.trang_thai_hoa_don === TRANG_THAI_HOA_DON.CHO_THANH_TOAN) {
+                const invTxs = db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don);
+                const paidSummary = computeInvoicePaidSummary(invoice.thanh_tien_cuoi, invTxs);
+                if (invoice && invoice.trang_thai_hoa_don === TRANG_THAI_HOA_DON.CHO_THANH_TOAN && paidSummary.da_thu === 0) {
                     invoice.trang_thai_hoa_don = TRANG_THAI_HOA_DON.TAM_TINH;
                 }
                 return { deduplicated: false, success: false, tx, invoice, ban };
@@ -518,7 +643,16 @@ export const billingShiftService = {
 
             tx.trang_thai_giao_dich = TRANG_THAI_GIAO_DICH.THANH_CONG;
             tx.thoi_gian_giao_dich = new Date().toISOString();
-            finalizeInvoicePaid(db, invoice, ban);
+
+            const afterSummary = computeInvoicePaidSummary(
+                invoice.thanh_tien_cuoi,
+                db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don)
+            );
+            if (afterSummary.is_fully_paid) {
+                finalizeInvoicePaid(db, invoice, ban);
+            } else {
+                invoice.trang_thai_hoa_don = TRANG_THAI_HOA_DON.CHO_THANH_TOAN;
+            }
 
             const activeShift = db.ca_lam_viec.find((c) => c.ma_ca === tx.ma_ca);
             if (activeShift) {
@@ -535,16 +669,100 @@ export const billingShiftService = {
                 staff,
                 'THANH_TOAN_VIETQR',
                 `Hóa đơn #${invoice.ma_hoa_don} (Bàn ${ban?.so_ban || '?'})`,
-                `Webhook VietQR xác nhận thành công ${tx.so_tien_thanh_toan.toLocaleString('vi-VN')}đ (Ref: ${tx.ma_tham_chieu_ngoai}).`
+                `Webhook VietQR xác nhận thành công ${tx.so_tien_thanh_toan.toLocaleString('vi-VN')}đ (Ref: ${tx.ma_tham_chieu_ngoai}${afterSummary.con_lai > 0 ? `, còn lại ${afterSummary.con_lai.toLocaleString('vi-VN')}đ` : ''}).`
             );
 
-            return { deduplicated: false, success: true, tx, invoice, ban };
+            return { deduplicated: false, success: true, tx, invoice, ban, remaining: afterSummary.con_lai, isFullyPaid: afterSummary.is_fully_paid };
         }, 'vietqr_webhook');
 
-        if (res.success) {
+        if (res.success && res.isFullyPaid) {
             eventBus.emit(DOMAIN_EVENTS.THANH_TOAN_COMPLETED, res);
         }
         return res;
+    },
+
+    /**
+     * UC-6 Luồng ngoại lệ 5c: Giao dịch VietQR quá thời hạn hiệu lực.
+     */
+    expireVietQrPayment(maGiaoDich, staffId = null) {
+        return storageRepository.mutate((db) => {
+            const tx = db.giao_dich.find((g) => g.ma_giao_dich === Number(maGiaoDich));
+            if (!tx) throw new Error('Không tìm thấy giao dịch VietQR.');
+            if (tx.trang_thai_giao_dich !== TRANG_THAI_GIAO_DICH.DANG_XU_LY) {
+                throw new Error('Chỉ có thể hủy/hết hạn giao dịch đang ở trạng thái Đang xử lý.');
+            }
+            tx.trang_thai_giao_dich = TRANG_THAI_GIAO_DICH.THAT_BAI;
+            const invoice = db.hoa_don.find((h) => h.ma_hoa_don === tx.ma_hoa_don);
+            if (invoice) {
+                const invTxs = db.giao_dich.filter((g) => g.ma_hoa_don === invoice.ma_hoa_don);
+                const paidSummary = computeInvoicePaidSummary(invoice.thanh_tien_cuoi, invTxs);
+                if (paidSummary.da_thu === 0) {
+                    invoice.trang_thai_hoa_don = TRANG_THAI_HOA_DON.TAM_TINH;
+                }
+            }
+            const staff = staffId ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(staffId)) : null;
+            appendAudit(
+                db,
+                staff,
+                'VIETQR_QUA_HAN',
+                `Giao dịch #${tx.ma_giao_dich} (HĐ #${tx.ma_hoa_don})`,
+                'Mã VietQR quá thời gian hiệu lực chờ thanh toán.'
+            );
+            return { tx, invoice };
+        }, 'expire_vietqr');
+    },
+
+    /**
+     * NFR9 & 1.2.4: Xuất Hóa đơn điện tử khởi tạo từ máy tính tiền (NĐ 123/2020 & 70/2025).
+     */
+    issueEInvoice({ maHoaDon, tenDonVi, maSoThue = '', diaChi = '', email = '', staffId = null }) {
+        const companyName = String(tenDonVi || '').trim();
+        if (!companyName) throw new Error('Vui lòng nhập Tên đơn vị / Người mua hàng.');
+        return storageRepository.mutate((db) => {
+            const invoice = db.hoa_don.find((h) => h.ma_hoa_don === Number(maHoaDon));
+            if (!invoice) throw new Error('Không tìm thấy hóa đơn.');
+            if (invoice.trang_thai_hoa_don !== TRANG_THAI_HOA_DON.DA_THANH_TOAN) {
+                throw new Error('Chỉ được phát hành hóa đơn điện tử cho hóa đơn Đã thanh toán.');
+            }
+            const existing = (db.hoa_don_dien_tu || []).find((e) => e.ma_hoa_don === invoice.ma_hoa_don);
+            if (existing) return existing;
+
+            const nextNum = storageRepository.nextId(db.hoa_don_dien_tu, 'id');
+            const soHoaDonDt = String(nextNum).padStart(7, '0');
+            const maCqt = `M1-26-BH-${String(invoice.ma_hoa_don).padStart(6, '0')}`;
+            const eInv = {
+                id: nextNum,
+                ma_hoa_don: invoice.ma_hoa_don,
+                ky_hieu: '1C26TBH',
+                so_hoa_don_dt: soHoaDonDt,
+                ma_co_quan_thue: maCqt,
+                ten_don_vi: companyName,
+                ma_so_thue: String(maSoThue || '').trim(),
+                dia_chi: String(diaChi || '').trim(),
+                email: String(email || '').trim(),
+                tong_tien_truoc_thue: Math.max(0, invoice.tong_tien_hang - invoice.tien_giam_gia),
+                tien_thue_gtgt: invoice.thue_gtgt,
+                tong_thanh_toan: invoice.thanh_tien_cuoi,
+                ngay_phat_hanh: new Date().toISOString(),
+                trang_thai_cqt: 'DaCapMaCQT'
+            };
+            db.hoa_don_dien_tu.push(eInv);
+
+            const staff = staffId ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(staffId)) : null;
+            appendAudit(
+                db,
+                staff,
+                'XUAT_HOA_DON_DIEN_TU',
+                `HĐĐT ${eInv.ky_hieu}-${eInv.so_hoa_don_dt} (HĐ #${invoice.ma_hoa_don})`,
+                `Phát hành cho "${companyName}"${eInv.ma_so_thue ? ` · MST: ${eInv.ma_so_thue}` : ''}. Mã CQT: ${maCqt}.`
+            );
+            return eInv;
+        }, 'issue_e_invoice');
+    },
+
+    getEInvoice(maHoaDon) {
+        const db = storageRepository.load();
+        return (db.hoa_don_dien_tu || []).find((e) => e.ma_hoa_don === Number(maHoaDon)) || null;
     },
 
     /**
@@ -753,8 +971,125 @@ export const billingShiftService = {
         }, 'approve_shift_discrepancy');
     },
 
+    /**
+     * 1.3.10 & BR-31: Quản lý từ chối chênh lệch chốt ca -> mở lại ca để thu ngân kiểm đếm lại.
+     */
+    rejectShiftDiscrepancy(maCa, managerId, note = '') {
+        const reason = String(note || '').trim();
+        if (!reason) throw new Error('Vui lòng nhập lý do từ chối duyệt chênh lệch ca.');
+        return storageRepository.mutate((db) => {
+            const shift = db.ca_lam_viec.find((c) => c.ma_ca === Number(maCa));
+            if (!shift) throw new Error('Không tìm thấy ca làm việc.');
+            if (shift.trang_thai_ca !== TRANG_THAI_CA.CHO_DUYET_CHENH_LECH) {
+                throw new Error('Ca làm việc không ở trạng thái Chờ duyệt chênh lệch.');
+            }
+            const oldDiff = shift.chenh_lech;
+            shift.ma_quan_ly_duyet = Number(managerId);
+            shift.trang_thai_ca = TRANG_THAI_CA.DANG_MO;
+            shift.thoi_gian_ket_thuc = null;
+            shift.tien_cuoi_ca_thuc_te = null;
+            shift.chenh_lech = null;
+            shift.ly_do_chenh_lech = `[QL từ chối lần trước: ${reason}]`;
+
+            const bb = db.bien_ban_ban_giao_ca.find((x) => x.ma_ca === shift.ma_ca);
+            if (bb) {
+                bb.trang_thai_xac_nhan = 'TuChoi';
+                bb.noi_dung_ban_giao = `${bb.noi_dung_ban_giao} [Từ chối: ${reason}]`.trim();
+            }
+
+            const manager = db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(managerId));
+            appendAudit(
+                db,
+                manager,
+                'TU_CHOI_CHOT_CA',
+                `Ca #${shift.ma_ca}`,
+                `Từ chối duyệt chênh lệch ${Number(oldDiff || 0).toLocaleString('vi-VN')}đ: ${reason}`
+            );
+            db.thong_bao.unshift({
+                id: storageRepository.nextId(db.thong_bao, 'id'),
+                thoi_gian: new Date().toISOString(),
+                muc_do: 'danger',
+                tieu_de: `Ca #${shift.ma_ca} bị từ chối chốt lệch quỹ`,
+                noi_dung: `Quản lý yêu cầu đếm lại quỹ: ${reason}`,
+                vai_tro_nhan: ['ThuNgan'],
+                da_doc: false
+            });
+            return shift;
+        }, 'reject_shift_discrepancy');
+    },
+
+    /**
+     * UC-11 (Thu ngân): Báo cáo chi tiết ca làm việc.
+     */
+    getShiftDetailReport(maCa) {
+        const db = storageRepository.load();
+        const shift = db.ca_lam_viec.find((c) => c.ma_ca === Number(maCa));
+        if (!shift) return null;
+        const staff = db.nhan_vien.find((nv) => nv.ma_nhan_vien === shift.ma_nhan_vien);
+        const approver = shift.ma_quan_ly_duyet
+            ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === shift.ma_quan_ly_duyet)
+            : null;
+        const bienBan = db.bien_ban_ban_giao_ca.find((bb) => bb.ma_ca === shift.ma_ca) || null;
+        const txs = db.giao_dich.filter((g) => g.ma_ca === shift.ma_ca);
+        const successTxs = txs.filter((g) => g.trang_thai_giao_dich === TRANG_THAI_GIAO_DICH.THANH_CONG);
+        const recon = computeShiftReconciliation(shift.tien_dau_ca, txs, shift.tien_cuoi_ca_thuc_te);
+
+        const invoiceIds = new Set(successTxs.map((t) => t.ma_hoa_don));
+        const invoices = db.hoa_don
+            .filter((h) => invoiceIds.has(h.ma_hoa_don))
+            .map((h) => {
+                const order = db.don_goi_mon.find((d) => d.ma_don === h.ma_don);
+                const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
+                const invTxs = successTxs.filter((t) => t.ma_hoa_don === h.ma_hoa_don);
+                return {
+                    ...h,
+                    so_ban: ban?.so_ban || '?',
+                    phuong_thuc: [...new Set(invTxs.map((t) => t.phuong_thuc))].join(' + ')
+                };
+            });
+
+        const startMs = new Date(shift.thoi_gian_bat_dau).getTime();
+        const endMs = shift.thoi_gian_ket_thuc ? new Date(shift.thoi_gian_ket_thuc).getTime() : Date.now();
+        const menuMap = new Map(db.mon_an.map((m) => [m.ma_mon, m]));
+        const cancelledItems = db.chi_tiet_don_goi_mon
+            .filter((ct) => {
+                if (ct.trang_thai_mon !== TRANG_THAI_MON.DA_HUY) return false;
+                const tMs = new Date(ct.thoi_gian_dat).getTime();
+                return tMs >= startMs - 3600000 && tMs <= endMs;
+            })
+            .map((ct) => {
+                const order = db.don_goi_mon.find((d) => d.ma_don === ct.ma_don);
+                const ban = db.ban.find((b) => b.ma_ban === order?.ma_ban);
+                return {
+                    ...ct,
+                    ten_mon: menuMap.get(ct.ma_mon)?.ten_mon || 'Món',
+                    so_ban: ban?.so_ban || '?'
+                };
+            });
+
+        return {
+            shift: { ...shift, ...recon, ten_nhan_vien: staff?.ho_ten || 'Thu ngân', ten_quan_ly: approver?.ho_ten || null },
+            bienBan,
+            invoices,
+            transactions: txs,
+            cancelledItems,
+            tong_giam_gia: roundMoney(invoices.reduce((s, h) => s + Number(h.tien_giam_gia || 0), 0)),
+            tong_gia_tri_huy: roundMoney(cancelledItems.reduce((s, c) => s + Number(c.so_luong) * Number(c.don_gia_ap_dung), 0))
+        };
+    },
+
     listPromos() {
-        return storageRepository.load().khuyen_mai;
+        const db = storageRepository.load();
+        const usageMap = new Map();
+        for (const h of db.hoa_don) {
+            if (h.ma_khuyen_mai && h.trang_thai_hoa_don === TRANG_THAI_HOA_DON.DA_THANH_TOAN) {
+                usageMap.set(h.ma_khuyen_mai, (usageMap.get(h.ma_khuyen_mai) || 0) + 1);
+            }
+        }
+        return db.khuyen_mai.map((k) => ({
+            ...k,
+            so_lan_su_dung: usageMap.get(k.ma_khuyen_mai) || 0
+        }));
     },
 
     savePromo(data) {
@@ -784,7 +1119,7 @@ export const billingShiftService = {
                     dieu_kien_toi_thieu,
                     ngay_bat_dau: data.ngay_bat_dau || db.khuyen_mai[idx].ngay_bat_dau,
                     ngay_ket_thuc: data.ngay_ket_thuc || db.khuyen_mai[idx].ngay_ket_thuc,
-                    trang_thai: data.trang_thai || 'KichHoat'
+                    trang_thai: data.trang_thai || TRANG_THAI_KM.KICH_HOAT
                 };
                 return db.khuyen_mai[idx];
             }
@@ -803,6 +1138,20 @@ export const billingShiftService = {
             db.khuyen_mai.push(newPromo);
             return newPromo;
         }, 'save_promo');
+    },
+
+    setPromoStatus(maKhuyenMai, trangThai, actorId = null) {
+        if (!Object.values(TRANG_THAI_KM).includes(trangThai)) {
+            throw new Error('Trạng thái khuyến mại không hợp lệ.');
+        }
+        return storageRepository.mutate((db) => {
+            const p = db.khuyen_mai.find((k) => k.ma_khuyen_mai === Number(maKhuyenMai));
+            if (!p) throw new Error('Không tìm thấy mã khuyến mại.');
+            p.trang_thai = trangThai;
+            const actor = actorId ? db.nhan_vien.find((nv) => nv.ma_nhan_vien === Number(actorId)) : null;
+            appendAudit(db, actor, 'CAP_NHAT_KHUYEN_MAI', p.ma_code, `Chuyển trạng thái sang ${trangThai}.`);
+            return p;
+        }, 'set_promo_status');
     },
 
     togglePromoStatus(maKhuyenMai) {

@@ -23,6 +23,7 @@ export function renderCashierView({
     tableSearch = '',
     paymentMethod = 'TienMat', // 'TienMat' | 'VietQR'
     cashReceived = '',
+    payAmountInput = '',
     promoInput = '',
     actualShiftCash = ''
 }) {
@@ -39,8 +40,15 @@ export function renderCashierView({
 
     const inv = selectedInvoiceDetail?.invoice || null;
     const pendingQrTx = selectedInvoiceDetail?.pendingQrTx || null;
+    const successfulTxs = selectedInvoiceDetail?.successfulTxs || [];
+    const paidSoFar = selectedInvoiceDetail?.so_tien_da_thu || 0;
+    const remainingAmount = inv ? selectedInvoiceDetail?.so_tien_con_lai ?? inv.thanh_tien_cuoi : 0;
+    const targetPayAmount =
+        payAmountInput !== '' && Number(payAmountInput) > 0
+            ? Math.min(remainingAmount, Number(payAmountInput))
+            : remainingAmount;
     const cashVal = Number(cashReceived || 0);
-    const changeAmount = inv ? Math.max(0, cashVal - inv.thanh_tien_cuoi) : 0;
+    const changeAmount = inv ? Math.max(0, cashVal - targetPayAmount) : 0;
 
     return `
     <div class="space-y-4">
@@ -249,21 +257,33 @@ export function renderCashierView({
                                 <tbody class="divide-y divide-slate-100">
                                     ${paidInvoices
                                         .slice(0, 8)
-                                        .map(
-                                            (h) => `
+                                        .map((h) => {
+                                            const methodsLabel =
+                                                h.giao_dich_list && h.giao_dich_list.length > 0
+                                                    ? [...new Set(h.giao_dich_list.map((g) => g.phuong_thuc))].join(' + ')
+                                                    : h.giao_dich?.phuong_thuc || '—';
+                                            return `
                                         <tr>
                                             <td class="py-2 pr-2 font-bold text-navy tabular-nums">#${h.ma_hoa_don}</td>
                                             <td class="py-2 px-2 font-semibold">${escapeHtml(h.so_ban)}</td>
-                                            <td class="py-2 px-2">${escapeHtml(h.giao_dich?.phuong_thuc || '—')} · ${escapeHtml(formatTimeHM(h.thoi_gian_lap))}</td>
+                                            <td class="py-2 px-2">${escapeHtml(methodsLabel)} · ${escapeHtml(formatTimeHM(h.thoi_gian_lap))}</td>
                                             <td class="py-2 px-2 text-right font-bold tabular-nums text-emerald-700">${escapeHtml(formatVND(h.thanh_tien_cuoi))}</td>
-                                            <td class="py-2 pl-2 text-right">
+                                            <td class="py-2 pl-2 text-right whitespace-nowrap">
                                                 <button type="button" data-action="print-invoice" data-invoice-id="${h.ma_hoa_don}" class="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] font-semibold text-navy hover:bg-slate-50 cursor-pointer">
                                                     ${icons.printer('w-3.5 h-3.5')}
                                                     <span>In 80mm</span>
                                                 </button>
+                                                <button type="button" data-action="open-einvoice-modal" data-invoice-id="${h.ma_hoa_don}" class="ml-1 inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                                    h.eInvoice
+                                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                                        : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                                                }">
+                                                    ${icons.fileText('w-3.5 h-3.5')}
+                                                    <span>${h.eInvoice ? 'Xem HĐĐT' : 'Xuất HĐĐT'}</span>
+                                                </button>
                                             </td>
-                                        </tr>`
-                                        )
+                                        </tr>`;
+                                        })
                                         .join('')}
                                 </tbody>
                             </table>
@@ -301,7 +321,16 @@ export function renderCashierView({
                                     <h2 class="text-base font-extrabold text-navy">Hóa đơn #${inv.ma_hoa_don} · Bàn ${escapeHtml(selectedInvoiceDetail?.ban?.so_ban || '')}</h2>
                                     <p class="text-xs text-slate-500">${escapeHtml(formatDateTimeVN(inv.thoi_gian_lap))}</p>
                                 </div>
-                                ${renderBadge(TRANG_THAI_HOA_DON_META[inv.trang_thai_hoa_don])}
+                                <div class="flex items-center gap-1.5">
+                                    ${renderBadge(TRANG_THAI_HOA_DON_META[inv.trang_thai_hoa_don])}
+                                    ${
+                                        paidSoFar === 0 && !pendingQrTx
+                                            ? `<button type="button" data-action="cancel-temp-invoice" data-invoice-id="${inv.ma_hoa_don}" title="Hủy tạm tính để mở lại gọi thêm" class="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer">
+                                                Hủy tạm tính
+                                            </button>`
+                                            : ''
+                                    }
+                                </div>
                             </div>
 
                             <!-- Promo Code (BR-12) -->
@@ -355,6 +384,44 @@ export function renderCashierView({
                                     <span class="font-extrabold text-navy">Thành tiền cuối:</span>
                                     <span class="text-2xl font-extrabold text-amberbrand-dark tabular-nums">${escapeHtml(formatVND(inv.thanh_tien_cuoi))}</span>
                                 </div>
+                                ${
+                                    paidSoFar > 0
+                                        ? `<div class="border-t border-slate-200 pt-2 space-y-1 text-xs">
+                                            <div class="flex justify-between text-emerald-700 font-bold">
+                                                <span>Đã thu (${successfulTxs.length} đợt):</span>
+                                                <span class="tabular-nums">${escapeHtml(formatVND(paidSoFar))}</span>
+                                            </div>
+                                            <div class="flex justify-between text-rose-700 font-extrabold">
+                                                <span>Còn phải thu:</span>
+                                                <span class="tabular-nums">${escapeHtml(formatVND(remainingAmount))}</span>
+                                            </div>
+                                        </div>`
+                                        : ''
+                                }
+                            </div>
+
+                            <!-- UC-6 5b: Partial / Split Payment Amount -->
+                            <div class="rounded-xl border border-line bg-white p-3 space-y-2 text-xs">
+                                <div class="flex items-center justify-between gap-2">
+                                    <label for="pos-split-pay-amount" class="font-bold text-navy">Số tiền thu đợt này (UC-6 5b)</label>
+                                    <span class="text-[11px] text-slate-500 tabular-nums">Còn lại: ${escapeHtml(formatVND(remainingAmount))}</span>
+                                </div>
+                                <input
+                                    id="pos-split-pay-amount"
+                                    data-input="pos-pay-amount"
+                                    type="number"
+                                    min="1000"
+                                    max="${remainingAmount}"
+                                    step="1000"
+                                    value="${escapeHtml(payAmountInput !== '' ? payAmountInput : remainingAmount)}"
+                                    class="h-10 w-full rounded-lg border border-slate-300 px-3 font-extrabold text-navy tabular-nums"
+                                />
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button type="button" data-action="quick-pay-split" data-amount="${remainingAmount}" class="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 cursor-pointer">Đủ còn lại</button>
+                                    <button type="button" data-action="quick-pay-split" data-amount="${Math.round(remainingAmount / 2)}" class="rounded-md border border-line bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 cursor-pointer">Chia 2</button>
+                                    <button type="button" data-action="quick-pay-split" data-amount="${Math.round(remainingAmount / 3)}" class="rounded-md border border-line bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 cursor-pointer">Chia 3</button>
+                                    <button type="button" data-action="quick-pay-split" data-amount="${Math.round(remainingAmount / 4)}" class="rounded-md border border-line bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 cursor-pointer">Chia 4</button>
+                                </div>
                             </div>
 
                             <!-- Payment Method Switcher -->
@@ -405,7 +472,7 @@ export function renderCashierView({
                                             />
                                         </div>
                                         <div class="flex flex-wrap gap-1.5">
-                                            <button type="button" data-action="quick-cash" data-amount="${inv.thanh_tien_cuoi}" class="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer">Vừa đủ</button>
+                                            <button type="button" data-action="quick-cash" data-amount="${targetPayAmount}" class="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer">Vừa đủ</button>
                                             <button type="button" data-action="quick-cash" data-amount="50000" class="rounded-lg border border-line bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer tabular-nums">+50k</button>
                                             <button type="button" data-action="quick-cash" data-amount="100000" class="rounded-lg border border-line bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer tabular-nums">+100k</button>
                                             <button type="button" data-action="quick-cash" data-amount="200000" class="rounded-lg border border-line bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer tabular-nums">+200k</button>
@@ -435,7 +502,7 @@ export function renderCashierView({
                                                         <p class="font-bold tabular-nums text-slate-700">STK: ${escapeHtml(pendingQrTx.qr_payload.accountNo)} · ${escapeHtml(pendingQrTx.qr_payload.accountName)}</p>
                                                         <p class="font-semibold text-amberbrand-dark tabular-nums">Số tiền: ${escapeHtml(formatVND(pendingQrTx.so_tien_thanh_toan))}</p>
                                                         <p class="text-[11px] text-slate-500">Nội dung: <strong>${escapeHtml(pendingQrTx.qr_payload.noi_dung_ck)}</strong></p>
-                                                        <p class="text-[11px] text-slate-400 tabular-nums">Mã tham chiếu: ${escapeHtml(pendingQrTx.ma_tham_chieu_ngoai)}</p>
+                                                        <p class="text-[11px] text-slate-400 tabular-nums">Mã tham chiếu: ${escapeHtml(pendingQrTx.ma_tham_chieu_ngoai)} · Hiệu lực tới ${escapeHtml(formatTimeHM(pendingQrTx.qr_payload.expires_at))}</p>
                                                     </div>
                                                     <div class="pt-2 grid grid-cols-1 gap-2">
                                                         <button
@@ -446,18 +513,28 @@ export function renderCashierView({
                                                         >
                                                             Giả lập khách đã chuyển khoản thành công
                                                         </button>
-                                                        <button
-                                                            type="button"
-                                                            data-action="simulate-qr-fail"
-                                                            data-tx-id="${pendingQrTx.ma_giao_dich}"
-                                                            class="touch-target w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
-                                                        >
-                                                            Giả lập giao dịch thất bại / Hủy QR
-                                                        </button>
+                                                        <div class="grid grid-cols-2 gap-2">
+                                                            <button
+                                                                type="button"
+                                                                data-action="simulate-qr-fail"
+                                                                data-tx-id="${pendingQrTx.ma_giao_dich}"
+                                                                class="touch-target w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                                            >
+                                                                Thất bại / Hủy QR
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                data-action="simulate-qr-expire"
+                                                                data-tx-id="${pendingQrTx.ma_giao_dich}"
+                                                                class="touch-target w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                                                            >
+                                                                Quá hạn QR (5c)
+                                                            </button>
+                                                        </div>
                                                     </div>
                                                 </div>`
                                                 : `<button type="button" data-action="generate-vietqr" data-invoice-id="${inv.ma_hoa_don}" class="touch-target w-full rounded-xl bg-navy px-4 py-3 text-xs font-extrabold text-white hover:bg-navy-dark cursor-pointer">
-                                                    Tạo mã VietQR động cho Hóa đơn #${inv.ma_hoa_don}
+                                                    Tạo mã VietQR động (${escapeHtml(formatVND(targetPayAmount))})
                                                 </button>`
                                         }
                                     </div>`
@@ -497,9 +574,14 @@ export function renderCashierView({
                         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                             <!-- Close Shift Form -->
                             <section class="lg:col-span-6 rounded-2xl border border-line bg-white p-5 shadow-sm space-y-4">
-                                <div class="flex items-center justify-between">
+                                <div class="flex items-center justify-between gap-2">
                                     <h2 class="text-sm font-extrabold text-navy">Đối soát &amp; Chốt ca #${activeShift.ma_ca}</h2>
-                                    ${renderBadge(TRANG_THAI_CA_META[activeShift.trang_thai_ca])}
+                                    <div class="flex items-center gap-2">
+                                        <button type="button" data-action="open-shift-report" data-shift-id="${activeShift.ma_ca}" class="rounded-lg border border-line bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-navy hover:bg-slate-100 cursor-pointer">
+                                            Báo cáo ca
+                                        </button>
+                                        ${renderBadge(TRANG_THAI_CA_META[activeShift.trang_thai_ca])}
+                                    </div>
                                 </div>
 
                                 ${
@@ -618,8 +700,9 @@ export function renderCashierView({
                                         <td class="py-2 px-2 text-right tabular-nums">${escapeHtml(formatVND(s.tong_chuyen_khoan))}</td>
                                         <td class="py-2 px-2 text-right tabular-nums ${s.chenh_lech ? 'font-bold text-rose-700' : ''}">${s.chenh_lech !== null ? escapeHtml(formatVND(s.chenh_lech)) : '—'}</td>
                                         <td class="py-2 px-2">${renderBadge(TRANG_THAI_CA_META[s.trang_thai_ca])}</td>
-                                        <td class="py-2 pl-2 text-right">
-                                            <button type="button" data-action="print-shift" data-shift-id="${s.ma_ca}" class="rounded-md border border-line px-2 py-1 text-[11px] font-semibold text-navy hover:bg-slate-50 cursor-pointer">In</button>
+                                        <td class="py-2 pl-2 text-right whitespace-nowrap">
+                                            <button type="button" data-action="open-shift-report" data-shift-id="${s.ma_ca}" class="rounded-md border border-line px-2 py-1 text-[11px] font-semibold text-navy hover:bg-slate-50 cursor-pointer">Báo cáo</button>
+                                            <button type="button" data-action="print-shift" data-shift-id="${s.ma_ca}" class="ml-1 rounded-md border border-line px-2 py-1 text-[11px] font-semibold text-navy hover:bg-slate-50 cursor-pointer">In</button>
                                         </td>
                                     </tr>`
                                     )
